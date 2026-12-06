@@ -4,6 +4,11 @@ require "store_model/model"
 require "store_model/configuration"
 require "store_model/railtie" if defined?(::Rails::Railtie)
 require "active_model/validations/store_model_validator"
+require "store_model/ext/active_record/discriminated_store_model"
+
+ActiveSupport.on_load(:active_record) do
+  extend StoreModel::DiscriminatedStoreModel
+end
 
 module StoreModel # :nodoc:
   class << self

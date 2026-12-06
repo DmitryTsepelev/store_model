@@ -1037,4 +1037,17 @@ RSpec.describe ActiveModel::Validations::StoreModelValidator do
       end
     end
   end
+
+  context "when a json attribute holds a plain Hash" do
+    let(:custom_product_class) do
+      build_custom_product_class do
+        attribute :configuration, :json
+        validates :configuration, store_model: true
+      end
+    end
+
+    let(:attributes) { { configuration: { "raw" => true } } }
+
+    it { is_expected.to be_valid }
+  end
 end
