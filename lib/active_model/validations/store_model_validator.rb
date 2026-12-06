@@ -36,6 +36,8 @@ module ActiveModel
       private
 
       def call_json_strategy(record, attribute, value)
+        return unless value.is_a?(StoreModel::Model)
+
         strategy.call(attribute, record.errors, value.errors) if value.invalid?(record.validation_context)
       end
 
