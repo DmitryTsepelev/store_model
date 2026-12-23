@@ -45,7 +45,7 @@ class PlatformLink < ApplicationRecord
 end
 ```
 
-If `default:` is omitted, the attribute stays a plain `Hash` (and `validates ..., store_model: true` skips StoreModel validation for it).
+If `default:` is omitted, the attribute stays a plain `Hash`. When `validates ..., store_model: true` is declared, unresolved plain-`Hash` values (and invalid resolver return values) add an `:invalid` error on the attribute; pass a conditional option such as `if: -> { platform.present? }` (or `if: -> { metadata.is_a?(StoreModel::Model) }`) if you want to skip validation when the discriminator is blank or unknown.
 
 ### Changing the discriminator
 
@@ -61,5 +61,7 @@ link.metadata.unknown_attributes # => { "claim_token" => "abc" }
 
 ### Notes
 
-- `type_for_attribute(:metadata)` continues to return the declared `ActiveRecord::Type::Json` type rather than the dynamically resolved `StoreModel::Types::One` type.
+- `type_for_attribute(:metadata)` continues to return a JSON type (`StoreModel::Types::DiscriminatedJson`, a subclass of `ActiveRecord::Type::Json`) rather than the dynamically resolved `StoreModel::Types::One` type.
+- StoreModel features that inspect `attribute_types` at the class level — including `accepts_nested_attributes_for` and ActiveAdmin compatibility — do not work with attributes declared via the `store_model` macro.
+- ActiveRecord `encrypts` and `normalizes` wrappers declared after `store_model` are preserved; unsupported type decorators such as `store_attribute`'s `TypedStore` raise `ArgumentError`.
 - Only single-model attributes are currently supported.

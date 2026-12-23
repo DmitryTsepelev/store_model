@@ -51,9 +51,7 @@ module StoreModel
       def serialize(value)
         case value
         when @model_klass
-          ActiveSupport::JSON.encode(value,
-                                     serialize_unknown_attributes: value.serialize_unknown_attributes?,
-                                     serialize_enums_using_as_json: value.serialize_enums_using_as_json?)
+          ActiveSupport::JSON.encode(value, StoreModel::Types.serialization_options(value))
         when ::Hash
           ActiveSupport::JSON.encode(value)
         else

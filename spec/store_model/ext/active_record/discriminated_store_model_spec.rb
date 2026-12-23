@@ -82,6 +82,54 @@ RSpec.describe StoreModel::DiscriminatedStoreModel do
       expect(product.configuration).to be(spotify)
     end
 
+    it "preserves an assigned StoreModel subclass instance and its identity" do
+      stub_const("SubAppleMetadata", Class.new(AppleMetadata) do
+        attribute :extra, :string
+      end)
+
+      sub = SubAppleMetadata.new(claim_token: "a", extra: "e")
+      product = product_class.new(name: "apple", configuration: sub)
+
+      expect(product.configuration).to be(sub)
+      expect(product.configuration).to be_a(SubAppleMetadata)
+      expect(product.configuration.extra).to eq("e")
+      expect(product.configuration.unknown_attributes).to eq({})
+    end
+
+    it "memoizes discriminator resolution across repeated reads and writes with the same discriminator" do
+      calls = 0
+      klass = build_custom_product_class do
+        store_model :configuration, discriminator: :name do |name|
+          calls += 1
+          { "apple" => AppleMetadata, "spotify" => SpotifyMetadata }[name]
+        end
+      end
+
+      product = klass.create!(name: "apple", configuration: { claim_token: "abc" })
+      reloaded = klass.find(product.id)
+      calls = 0
+
+      reloaded.configuration
+      reloaded.configuration
+      expect(calls).to eq(1)
+
+      reloaded.configuration = { claim_token: "def" }
+      reloaded.configuration
+      expect(calls).to eq(1)
+
+      unknown = klass.find(product.id)
+      unknown.name = "unknown"
+      calls = 0
+      unknown.configuration
+      unknown.configuration
+      expect(calls).to eq(1)
+
+      unknown.name = "spotify"
+      unknown.configuration
+      unknown.configuration
+      expect(calls).to eq(2)
+    end
+
     it "casts a JSON string" do
       product = product_class.new(name: "apple", configuration: '{"claim_token":"str"}')
 
@@ -216,6 +264,99 @@ RSpec.describe StoreModel::DiscriminatedStoreModel do
       expect(ActiveSupport::JSON.decode(raw)).to include("count" => 42, "role" => "member")
     end
 
+    it "casts hash values when discriminator is set in before_create or a later before_save" do
+      before_create_class = build_custom_product_class do
+        store_model :configuration, discriminator: :name, default: FallbackMetadata do |name|
+          { "apple" => TypedMetadata }[name]
+        end
+
+        before_create { self.name ||= "apple" }
+      end
+
+      product = before_create_class.create!(configuration: { count: "42" })
+      raw = ActiveRecord::Base.connection.select_value(
+        "SELECT configuration FROM products WHERE id = #{product.id}"
+      )
+      expect(ActiveSupport::JSON.decode(raw)).to include("count" => 42, "role" => "member")
+
+      later_before_save_class = build_custom_product_class do
+        store_model :configuration, discriminator: :name do |name|
+          { "apple" => TypedMetadata }[name]
+        end
+
+        before_save { self.name ||= "apple" }
+      end
+
+      product2 = later_before_save_class.create!(configuration: { count: "7" })
+      raw2 = ActiveRecord::Base.connection.select_value(
+        "SELECT configuration FROM products WHERE id = #{product2.id}"
+      )
+      expect(ActiveSupport::JSON.decode(raw2)).to include("count" => 7, "role" => "member")
+    end
+
+    it "syncs with a discriminator changed in before_update" do
+      before_update_class = build_custom_product_class do
+        store_model :configuration, discriminator: :name do |name|
+          { "apple" => TypedMetadata, "spotify" => SpotifyMetadata }[name]
+        end
+
+        before_update { self.name = "spotify" }
+      end
+
+      product = before_update_class.create!(name: "apple", configuration: { claim_token: "old" })
+      reloaded = before_update_class.find(product.id)
+      reloaded.update!(configuration: '{"import_id":"from_callback"}')
+
+      saved = before_update_class.find(product.id)
+      expect(saved.configuration).to be_a(SpotifyMetadata)
+      expect(saved.configuration.import_id).to eq("from_callback")
+    end
+
+    it "preserves per-instance serialization options in update_columns, insert_all, upsert_all, and where" do
+      StoreModel.config.serialize_unknown_attributes = false
+
+      model = TypedMetadata.new(claim_token: "a", status: :archived)
+      model.serialize_unknown_attributes = true
+      model.serialize_enums_using_as_json = false
+      model.unknown_attributes["keep_me"] = "yes"
+
+      product = unvalidated_class.create!(name: "apple", configuration: {})
+      product.update_columns(configuration: model)
+
+      raw = ActiveRecord::Base.connection.select_value(
+        "SELECT configuration FROM products WHERE id = #{product.id}"
+      )
+      expect(ActiveSupport::JSON.decode(raw)).to include("keep_me" => "yes", "status" => 1)
+      expect(unvalidated_class.where(configuration: model).pluck(:id)).to eq([product.id])
+
+      unvalidated_class.insert_all!([{ name: "apple", configuration: model }])
+      inserted = unvalidated_class.order(:id).last
+      inserted_raw = ActiveRecord::Base.connection.select_value(
+        "SELECT configuration FROM products WHERE id = #{inserted.id}"
+      )
+      expect(ActiveSupport::JSON.decode(inserted_raw)).to include("keep_me" => "yes", "status" => 1)
+
+      unvalidated_class.upsert_all([{ id: inserted.id, name: "apple", configuration: model }])
+      upserted_raw = ActiveRecord::Base.connection.select_value(
+        "SELECT configuration FROM products WHERE id = #{inserted.id}"
+      )
+      expect(ActiveSupport::JSON.decode(upserted_raw)).to include("keep_me" => "yes", "status" => 1)
+    end
+
+    it "allows update_columns after a prior read when switching discriminator and StoreModel class" do
+      product = unvalidated_class.create!(name: "apple", configuration: { claim_token: "old" })
+      reloaded = unvalidated_class.find(product.id)
+      expect(reloaded.configuration).to be_a(TypedMetadata)
+
+      reloaded.update_columns(name: "spotify", configuration: SpotifyMetadata.new(import_id: "i1"))
+
+      expect(reloaded.configuration).to be_a(SpotifyMetadata)
+      expect(reloaded.configuration.import_id).to eq("i1")
+      saved = unvalidated_class.find(product.id)
+      expect(saved.configuration).to be_a(SpotifyMetadata)
+      expect(saved.configuration.import_id).to eq("i1")
+    end
+
     it "preserves unknown_attributes when serialize_unknown_attributes is globally false" do
       StoreModel.config.serialize_unknown_attributes = false
 
@@ -285,9 +426,25 @@ RSpec.describe StoreModel::DiscriminatedStoreModel do
       expect(reloaded.configuration).to be_a(AppleMetadata)
 
       reloaded.configuration = AppleMetadata.new(claim_token: "old")
-      expect(reloaded.configuration).to be_a(AppleMetadata)
       expect(reloaded.changed?).to be(false)
+      expect(reloaded.configuration_changed?).to be(false)
+      expect(reloaded.changes).to eq({})
+      expect(reloaded.will_save_change_to_configuration?).to be(false)
       expect(reloaded.configuration_was).to eq(AppleMetadata.new(claim_token: "old"))
+    end
+
+    it "does not mark a loaded record dirty when assigning an equal value without a prior read" do
+      product = product_class.create!(name: "apple", configuration: { claim_token: "old" })
+      reloaded = product_class.find(product.id)
+
+      reloaded.configuration = AppleMetadata.new(claim_token: "old")
+      expect(reloaded.changed?).to be(false)
+      expect(reloaded.configuration_changed?).to be(false)
+      expect(reloaded.changes).to eq({})
+
+      reloaded2 = product_class.find(product.id)
+      reloaded2.configuration = { claim_token: "old" }
+      expect(reloaded2.changed?).to be(false)
     end
 
     it "reports the original StoreModel class in *_was when discriminator and value both change" do
@@ -295,9 +452,92 @@ RSpec.describe StoreModel::DiscriminatedStoreModel do
       reloaded = product_class.find(product.id)
 
       reloaded.assign_attributes(name: "spotify", configuration: { import_id: "i1" })
-      expect(reloaded.configuration).to eq(SpotifyMetadata.new(import_id: "i1"))
-      expect(reloaded.configuration_was).to eq(AppleMetadata.new(claim_token: "old"))
       expect(reloaded.changed?).to be(true)
+      expect(reloaded.configuration_was).to eq(AppleMetadata.new(claim_token: "old"))
+      expect(reloaded.changes["configuration"]).to eq(
+        [AppleMetadata.new(claim_token: "old"), SpotifyMetadata.new(import_id: "i1")]
+      )
+      expect(reloaded.configuration).to eq(SpotifyMetadata.new(import_id: "i1"))
+    end
+
+    it "keeps the original class in *_was even if read after changing discriminator and then reassigned" do
+      product = product_class.create!(name: "apple", configuration: { claim_token: "old" })
+      reloaded = product_class.find(product.id)
+
+      reloaded.name = "spotify"
+      expect(reloaded.configuration).to be_a(SpotifyMetadata)
+      expect(reloaded.configuration_changed?).to be(false)
+      expect(reloaded.configuration_was).to eq(AppleMetadata.new(claim_token: "old"))
+
+      reloaded.configuration = { import_id: "i1" }
+      expect(reloaded.configuration_was).to eq(AppleMetadata.new(claim_token: "old"))
+      expect(reloaded.changes["configuration"]).to eq(
+        [AppleMetadata.new(claim_token: "old"), SpotifyMetadata.new(import_id: "i1")]
+      )
+
+      reloaded.save!
+      expect(reloaded.configuration_before_last_save).to eq(AppleMetadata.new(claim_token: "old"))
+      reloaded.name = "apple"
+      expect(reloaded.configuration_before_last_save).to eq(AppleMetadata.new(claim_token: "old"))
+    end
+
+    it "keeps the original class in *_was and saved_changes when mutated in place after changing discriminator" do
+      captured_saved_changes = nil
+      klass = build_custom_product_class do
+        store_model :configuration, discriminator: :name do |name|
+          { "apple" => AppleMetadata, "spotify" => SpotifyMetadata }[name]
+        end
+
+        after_save { captured_saved_changes = saved_changes["configuration"] }
+      end
+
+      product = klass.create!(name: "apple", configuration: { claim_token: "old" })
+      reloaded = klass.find(product.id)
+
+      reloaded.name = "spotify"
+      reloaded.configuration.import_id = "i1"
+
+      expect(reloaded.configuration_changed?).to be(true)
+      expect(reloaded.configuration_was).to eq(AppleMetadata.new(claim_token: "old"))
+      expect(reloaded.changes["configuration"].map(&:class)).to eq([AppleMetadata, SpotifyMetadata])
+
+      reloaded.save!
+
+      expect(reloaded.saved_changes["configuration"].map(&:class)).to eq([AppleMetadata, SpotifyMetadata])
+      expect(reloaded.configuration_before_last_save).to eq(AppleMetadata.new(claim_token: "old"))
+      expect(captured_saved_changes.map(&:class)).to eq([AppleMetadata, SpotifyMetadata])
+    end
+
+    it "keeps the original class in *_was for aliased column and method discriminators including in-place mutations" do
+      alias_class = build_custom_product_class do
+        alias_attribute :platform, :name
+        store_model :configuration, discriminator: :platform do |platform|
+          { "apple" => AppleMetadata, "spotify" => SpotifyMetadata }[platform]
+        end
+      end
+
+      product = alias_class.create!(platform: "apple", configuration: { claim_token: "old" })
+      reloaded = alias_class.find(product.id)
+      reloaded.assign_attributes(platform: "spotify", configuration: { import_id: "i1" })
+      expect(reloaded.configuration_was).to eq(AppleMetadata.new(claim_token: "old"))
+
+      method_class = build_custom_product_class do
+        store_model :configuration, discriminator: :normalized_name do |name|
+          { "apple" => AppleMetadata, "spotify" => SpotifyMetadata }[name]
+        end
+
+        define_method(:normalized_name) { name&.downcase }
+      end
+
+      product2 = method_class.create!(name: "APPLE", configuration: { claim_token: "old" })
+      reloaded2 = method_class.find(product2.id)
+      reloaded2.assign_attributes(name: "SPOTIFY", configuration: { import_id: "i1" })
+      expect(reloaded2.configuration_was).to eq(AppleMetadata.new(claim_token: "old"))
+
+      reloaded3 = method_class.find(product2.id)
+      reloaded3.name.replace("SPOTIFY")
+      reloaded3.configuration.import_id = "i1"
+      expect(reloaded3.configuration_was).to eq(AppleMetadata.new(claim_token: "old"))
     end
   end
 
@@ -580,10 +820,28 @@ RSpec.describe StoreModel::DiscriminatedStoreModel do
       expect(product.configuration.errors.messages).to eq(note: ["can't be blank"])
     end
 
-    it "does not fail or raise when the value remains a plain Hash" do
-      product = product_class.new(name: nil, configuration: { "raw" => true })
+    it "marks the attribute invalid when the discriminator does not resolve and no default: is set" do
+      blank_product = product_class.new(name: nil, configuration: { "raw" => true })
+      expect(blank_product).to be_invalid
+      expect(blank_product.errors.messages).to eq(configuration: ["is invalid"])
 
-      expect(product).to be_valid
+      unknown_product = product_class.new(name: "aple", configuration: { "anything" => 1 })
+      expect(unknown_product).to be_invalid
+      expect(unknown_product.errors.messages).to eq(configuration: ["is invalid"])
+    end
+
+    it "adds a validation error instead of raising ExpandWrapperError when resolver returns a non-model" do
+      klass = build_custom_product_class do
+        store_model :configuration, discriminator: :name do |_name|
+          "NotAModel"
+        end
+
+        validates :configuration, store_model: true
+      end
+
+      product = klass.new(name: "apple", configuration: { claim_token: "abc" })
+      expect(product).to be_invalid
+      expect(product.errors.messages).to eq(configuration: ["is invalid"])
     end
 
     it "handles nil values according to allow_nil" do
@@ -618,7 +876,148 @@ RSpec.describe StoreModel::DiscriminatedStoreModel do
   describe "ActiveRecord integration details" do
     it "keeps type_for_attribute returning the declared JSON type" do
       expect(product_class.type_for_attribute(:configuration)).to be_a(ActiveRecord::Type::Json)
+      expect(product_class.type_for_attribute(:configuration)).to be_a(StoreModel::Types::DiscriminatedJson)
       expect(product_class.type_for_attribute(:configuration).type).to eq(:json)
+    end
+
+    it "does not expose internal _discriminated_store_models helpers on record instances" do
+      product = product_class.new
+      expect(product).not_to respond_to(:_discriminated_store_models)
+      expect(product).not_to respond_to(:_discriminated_store_models?)
+    end
+
+    it "does not raise on inspect, attribute_for_inspect, serialization, or valid? when discriminator is unselected" do
+      isolated_class = Class.new(ActiveRecord::Base) do
+        self.table_name = "products"
+
+        def self.model_name
+          ActiveModel::Name.new(self, nil, "product")
+        end
+
+        store_model :configuration, discriminator: :name do |name|
+          { "apple" => AppleMetadata, "spotify" => SpotifyMetadata }[name]
+        end
+
+        validates :configuration, store_model: true
+      end
+
+      product = isolated_class.create!(name: "apple", configuration: { claim_token: "abc" })
+      partial = isolated_class.select(:id, :configuration).find(product.id)
+
+      expect { partial.inspect }.not_to raise_error
+      expect(partial.inspect).to include("claim_token")
+      expect(partial.attribute_for_inspect(:configuration)).to include("claim_token")
+      expect(partial.as_json["configuration"]).to eq("claim_token" => "abc")
+      expect(partial.changed?).to be(false)
+      expect(partial.valid?).to be(false)
+      expect(partial.errors.messages).to eq(configuration: ["is invalid"])
+      expect { partial.configuration }.to raise_error(ActiveModel::MissingAttributeError)
+    end
+
+    it "does not raise on inspect or serialization when resolver returns a non-StoreModel object" do
+      klass = build_custom_product_class do
+        store_model :configuration, discriminator: :name do |_name|
+          "NotAModel"
+        end
+      end
+
+      product = klass.new(name: "apple", configuration: { "claim_token" => "abc" })
+      expect { product.inspect }.not_to raise_error
+      expect(product.inspect).to include("claim_token")
+      expect(product.as_json["configuration"]).to eq("claim_token" => "abc")
+    end
+
+    it "preserves ActiveRecord::Encryption encrypts wrappers across reads, mutations, and discriminator switches" do
+      ActiveRecord::Encryption.configure(
+        primary_key: "test_primary_key_1234567890123456",
+        deterministic_key: "test_deterministic_key_1234567890",
+        key_derivation_salt: "test_salt_1234567890123456789012"
+      )
+
+      encrypted_class = build_custom_product_class do
+        store_model :configuration, discriminator: :name do |name|
+          { "apple" => AppleMetadata, "spotify" => SpotifyMetadata }[name]
+        end
+
+        encrypts :configuration
+      end
+
+      product = encrypted_class.create!(name: "apple", configuration: { claim_token: "secret" })
+      raw_before = ActiveRecord::Base.connection.select_value(
+        "SELECT configuration FROM products WHERE id = #{product.id}"
+      )
+      expect(raw_before).not_to include("secret")
+      expect(ActiveSupport::JSON.decode(raw_before)).to have_key("p")
+
+      reloaded = encrypted_class.find(product.id)
+      expect(reloaded.configuration).to be_a(AppleMetadata)
+      expect(reloaded.configuration.claim_token).to eq("secret")
+      expect(reloaded.configuration.unknown_attributes).to eq({})
+
+      reloaded.configuration.claim_token = "updated_secret"
+      reloaded.save!
+
+      raw_after = ActiveRecord::Base.connection.select_value(
+        "SELECT configuration FROM products WHERE id = #{product.id}"
+      )
+      expect(raw_after).not_to include("updated_secret")
+      expect(ActiveSupport::JSON.decode(raw_after)).to have_key("p")
+      expect(encrypted_class.find(product.id).configuration.claim_token).to eq("updated_secret")
+
+      switched = encrypted_class.find(product.id)
+      switched.name = "spotify"
+      expect(switched.configuration).to be_a(SpotifyMetadata)
+      expect(switched.configuration.unknown_attributes).to eq("claim_token" => "updated_secret")
+
+      direct = encrypted_class.find(product.id)
+      expect(direct.configuration).to be_a(AppleMetadata)
+      direct.update_columns(name: "spotify", configuration: SpotifyMetadata.new(import_id: "enc_i1"))
+      raw_direct = ActiveRecord::Base.connection.select_value(
+        "SELECT configuration FROM products WHERE id = #{product.id}"
+      )
+      expect(raw_direct).not_to include("enc_i1")
+      expect(ActiveSupport::JSON.decode(raw_direct)).to have_key("p")
+      expect(encrypted_class.find(product.id).configuration).to eq(SpotifyMetadata.new(import_id: "enc_i1"))
+
+      subclass = Class.new(encrypted_class) do
+        store_model :configuration, discriminator: :name do |name|
+          { "apple" => SpotifyMetadata }[name]
+        end
+      end
+      expect(subclass.type_for_attribute(:configuration)).to be_a(ActiveRecord::Encryption::EncryptedAttributeType)
+    end
+
+    it "preserves ActiveRecord normalizes wrappers" do
+      normalized_class = build_custom_product_class do
+        store_model :configuration, discriminator: :name do |name|
+          { "apple" => AppleMetadata }[name]
+        end
+
+        normalizes :configuration, with: lambda { |model|
+          model.claim_token = model.claim_token&.strip if model.is_a?(AppleMetadata)
+          model
+        }
+      end
+
+      product = normalized_class.create!(name: "apple", configuration: { claim_token: "  trimmed  " })
+      expect(product.configuration.claim_token).to eq("trimmed")
+      expect(normalized_class.find(product.id).configuration.claim_token).to eq("trimmed")
+    end
+
+    it "raises a clear error when wrapped in an unsupported decorator such as store_attribute TypedStore" do
+      wrapped_class = build_custom_product_class do
+        store_model :configuration, discriminator: :name do |name|
+          { "apple" => AppleMetadata }[name]
+        end
+
+        store_attribute :configuration, :extra_key, :string
+      end
+
+      product = wrapped_class.new(name: "apple", configuration: { claim_token: "abc" })
+      expect { product.configuration }.to raise_error(
+        ArgumentError,
+        /unsupported type ActiveRecord::Type::TypedStore/
+      )
     end
 
     it "raises MissingAttributeError when the column was not selected" do
@@ -683,34 +1082,78 @@ RSpec.describe StoreModel::DiscriminatedStoreModel do
       expect(parent.configuration.claim_token).to eq("parent_token")
     end
 
-    it "resolves unsynced attributes on frozen and destroyed records without raising FrozenError" do
+    it "resolves and caches unsynced attributes on frozen and destroyed records without raising FrozenError" do
       captured_token = nil
+      captured_mutated = nil
+      captured_same_object = nil
       captured_parent = nil
+      resolver_calls = 0
 
       destroy_class = build_custom_product_class do
         store_model :configuration, discriminator: :name do |name|
+          resolver_calls += 1
           { "apple" => AppleMetadata }[name]
         end
 
         after_destroy do
-          captured_token = configuration.claim_token
-          captured_parent = configuration.parent
+          first = configuration
+          captured_token = first.claim_token
+          captured_parent = first.parent
+          first.claim_token = "mutated_in_after_destroy"
+          captured_mutated = configuration.claim_token
+          captured_same_object = configuration.equal?(first)
         end
       end
 
       product = destroy_class.create!(name: "apple", configuration: { claim_token: "secret" })
 
       frozen_record = destroy_class.find(product.id).freeze
-      expect(frozen_record.configuration).to be_a(AppleMetadata)
-      expect(frozen_record.configuration.claim_token).to eq("secret")
+      resolver_calls = 0
+      first_read = frozen_record.configuration
+      second_read = frozen_record.configuration
+      expect(first_read).to be_a(AppleMetadata)
+      expect(first_read.claim_token).to eq("secret")
+      expect(second_read).to be(first_read)
+      expect(resolver_calls).to eq(1)
 
       partial_frozen = destroy_class.select(:id, :name).find(product.id).freeze
       expect { partial_frozen.configuration }.to raise_error(ActiveModel::MissingAttributeError)
 
       destroyed = destroy_class.find(product.id).destroy!
       expect(captured_token).to eq("secret")
+      expect(captured_mutated).to eq("mutated_in_after_destroy")
+      expect(captured_same_object).to be(true)
       expect(captured_parent).to eq(StoreModel.config.enable_parent_assignment ? destroyed : nil)
       expect(destroy_class.exists?(product.id)).to be(false)
+    end
+
+    it "matches StoreModel::Base parent assignment on frozen records even when config changes after boot" do
+      product = product_class.create!(name: "apple", configuration: { claim_token: "secret" })
+      frozen_record = product_class.find(product.id).freeze
+
+      StoreModel.config.enable_parent_assignment = !StoreModel.config.enable_parent_assignment
+      expected_parent = frozen_record.is_a?(StoreModel::Base) ? frozen_record : nil
+
+      expect(frozen_record.configuration.parent).to eq(expected_parent)
+    end
+
+    it "invalidates frozen cache across reload and dup and works without StoreModel::Base loaded" do
+      product = product_class.create!(name: "apple", configuration: { claim_token: "v1" })
+      record = product_class.find(product.id).freeze
+      expect(record.configuration.claim_token).to eq("v1")
+
+      product_class.where(id: product.id).update_all(configuration: { claim_token: "v2" })
+      record.reload.freeze
+      expect(record.configuration.claim_token).to eq("v2")
+
+      copy = record.dup.freeze
+      expect(copy.configuration).not_to be(record.configuration)
+      expect(copy.configuration.claim_token).to eq("v2")
+
+      hide_const("StoreModel::Base") if defined?(StoreModel::Base)
+      standalone_frozen = product_class.find(product.id).freeze
+      expect(standalone_frozen.configuration).to be_a(AppleMetadata)
+      expect(standalone_frozen.configuration.claim_token).to eq("v2")
     end
 
     it "syncs on read_attribute / [] and resets on write_attribute / []=" do

@@ -36,9 +36,19 @@ module ActiveModel
       private
 
       def call_json_strategy(record, attribute, value)
-        return unless value.is_a?(StoreModel::Model)
+        if discriminated_attribute?(record, attribute) && !value.is_a?(StoreModel::Model)
+          record.errors.add(attribute, :invalid)
+          return
+        end
 
         strategy.call(attribute, record.errors, value.errors) if value.invalid?(record.validation_context)
+      end
+
+      def discriminated_attribute?(record, attribute)
+        return false unless record.class.respond_to?(:_discriminated_store_models)
+
+        canonical = StoreModel::DiscriminatedStoreModel.canonical_attribute_name(record.class, attribute)
+        record.class._discriminated_store_models.key?(canonical)
       end
 
       def call_array_strategy(record, attribute, value)

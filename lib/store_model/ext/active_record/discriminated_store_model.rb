@@ -1,68 +1,153 @@
 # frozen_string_literal: true
 
+require "store_model/types/discriminated_json"
+require "store_model/ext/active_record/discriminated_store_model/type_wrapper"
+require "store_model/ext/active_record/discriminated_store_model/original_class_resolver"
+require "store_model/ext/active_record/discriminated_store_model/retyping"
+require "store_model/ext/active_record/discriminated_store_model/synchronizer"
+require "store_model/ext/active_record/discriminated_store_model/mutation_tracker"
+
 module StoreModel
   # ActiveRecord::Base macro for resolving a StoreModel class from a sibling column.
   module DiscriminatedStoreModel
     Spec = Struct.new(:discriminator, :default, :resolver, keyword_init: true)
 
-    # Hooks attribute reads, writes, and persistence for discriminated StoreModel columns.
+    def self.canonical_attribute_name(klass, attr_name)
+      name = attr_name.to_s
+      klass.attribute_aliases.fetch(name, name)
+    end
+
+    def self.original_attribute_of(attribute)
+      attribute.send(:original_attribute)
+    end
+
+    # Hooks attribute reads, inspection, serialization, dirty tracking, and
+    # persistence for discriminated StoreModel columns.
     module Accessors
       extend ActiveSupport::Concern
 
       included do
-        class_attribute :_discriminated_store_models, instance_writer: false, default: {}
-        before_save :_sync_discriminated_store_models
+        class_attribute :_discriminated_store_models,
+                        instance_accessor: false,
+                        instance_predicate: false,
+                        default: {}
       end
 
       def _read_attribute(attr_name, &block)
-        _read_discriminated_attribute(attr_name.to_s) { super }
+        if (spec = self.class._discriminated_store_models[attr_name])
+          return Synchronizer.read_frozen(self, @attributes, attr_name, spec) { super } if @attributes.frozen?
+
+          Synchronizer.sync(self, @attributes, attr_name, spec)
+        end
+
+        super
       end
 
       def read_attribute(attr_name, &block)
-        _read_discriminated_attribute(_resolve_discriminated_key(attr_name)) { super }
+        key = DiscriminatedStoreModel.canonical_attribute_name(self.class, attr_name)
+        if (spec = self.class._discriminated_store_models[key])
+          return Synchronizer.read_frozen(self, @attributes, key, spec) { super } if @attributes.frozen?
+
+          Synchronizer.sync(self, @attributes, key, spec)
+        end
+
+        super
       end
 
-      def _write_attribute(attr_name, value)
-        super.tap { _reset_discriminated_attribute(attr_name.to_s) }
+      def attribute_for_inspect(attr_name)
+        super
+      rescue ActiveModel::MissingAttributeError, StoreModel::Types::ExpandWrapperError
+        key = DiscriminatedStoreModel.canonical_attribute_name(self.class, attr_name)
+        raise unless _discriminated_initialized?(key)
+
+        format_for_inspect(key, @attributes.fetch_value(key))
       end
 
-      def write_attribute(attr_name, value)
-        super.tap { _reset_discriminated_attribute(_resolve_discriminated_key(attr_name)) }
+      def read_attribute_for_serialization(attr_name)
+        super
+      rescue ActiveModel::MissingAttributeError, StoreModel::Types::ExpandWrapperError
+        key = DiscriminatedStoreModel.canonical_attribute_name(self.class, attr_name)
+        raise unless _discriminated_initialized?(key)
+
+        @attributes.fetch_value(key)
+      end
+
+      def read_attribute_for_validation(attr_name)
+        super
+      rescue ActiveModel::MissingAttributeError, StoreModel::Types::ExpandWrapperError
+        key = DiscriminatedStoreModel.canonical_attribute_name(self.class, attr_name)
+        raise unless _discriminated_initialized?(key)
+
+        value = @attributes.fetch_value(key)
+        value.is_a?(StoreModel::Model) ? value.as_json : value
+      end
+
+      def update_columns(attributes)
+        _reset_discriminated_types_for_direct_write(attributes)
+        super
+      end
+
+      def reload(*)
+        super.tap { _clear_discriminated_caches }
       end
 
       private
 
-      def _resolve_discriminated_key(attr_name)
-        name = attr_name.to_s
-        self.class.attribute_aliases.fetch(name, name)
+      def init_internals
+        super
+        _clear_discriminated_caches
       end
 
-      def _read_discriminated_attribute(key, &block)
-        spec = self.class._discriminated_store_models[key]
-        return yield unless spec
+      def initialize_dup(other)
+        super
+        _clear_discriminated_caches
+      end
 
-        if @attributes.frozen?
-          return DiscriminatedStoreModel.read_frozen_attribute(self, @attributes, key, spec, &block)
+      def initialize_clone(other)
+        super
+        _clear_discriminated_caches
+      end
+
+      def _clear_discriminated_caches
+        @_discriminated_store_model_cache = nil
+        @_discriminated_frozen_attributes = nil
+      end
+
+      def _reset_discriminated_types_for_direct_write(attributes)
+        return if new_record? || destroyed? || readonly? || @attributes.frozen?
+
+        attributes.each_key { |key| _reset_discriminated_type(key) }
+      end
+
+      def _reset_discriminated_type(key)
+        canonical = DiscriminatedStoreModel.canonical_attribute_name(self.class, key)
+        return unless self.class._discriminated_store_models.key?(canonical)
+        return if self.class.readonly_attribute?(canonical)
+
+        current = @attributes[canonical]
+        @attributes[canonical] = current.with_type(type_for_attribute(canonical)) if current.initialized?
+      end
+
+      def mutations_from_database
+        @mutations_from_database ||= defined?(@attributes) ? MutationTracker.new(@attributes, self) : super
+      end
+
+      def attributes_with_values(attribute_names)
+        specs = self.class._discriminated_store_models
+        attribute_names.each do |attr_name|
+          spec = specs[attr_name]
+          Synchronizer.sync(self, @attributes, attr_name, spec, preserve_baseline: true) if spec
         end
 
-        DiscriminatedStoreModel.sync_attribute(self, @attributes, key, spec)
-        yield
+        super
       end
 
-      def _reset_discriminated_attribute(key)
-        return unless self.class._discriminated_store_models.key?(key)
-
-        DiscriminatedStoreModel.reset_attribute(@attributes, key, type_for_attribute(key))
+      def _discriminated_initialized?(key)
+        self.class._discriminated_store_models.key?(key) && @attributes[key].initialized?
       end
 
-      def _sync_discriminated_store_models
-        self.class._discriminated_store_models.each do |attr_name, spec|
-          current = @attributes[attr_name]
-          next unless current.initialized?
-          next unless new_record? || current.came_from_user? || current.changed_in_place?
-
-          DiscriminatedStoreModel.sync_attribute(self, @attributes, attr_name, spec)
-        end
+      def _current_attributes?(attrs)
+        defined?(@attributes) && @attributes.equal?(attrs)
       end
     end
 
@@ -77,124 +162,14 @@ module StoreModel
     def store_model(name, discriminator:, default: nil, &resolver)
       raise ArgumentError, "block is required" unless block_given?
 
-      DiscriminatedStoreModel.validate_model_class!(default) unless default.nil?
+      Synchronizer.validate_model_class!(default) unless default.nil?
 
+      attr_name = name.to_s
       include Accessors unless self < Accessors
-      attribute name, :json
+      attribute name, StoreModel::Types::DiscriminatedJson.new unless _discriminated_store_models.key?(attr_name)
       self._discriminated_store_models = _discriminated_store_models.merge(
-        name.to_s => Spec.new(discriminator: discriminator.to_s, default: default, resolver: resolver)
+        attr_name => Spec.new(discriminator: discriminator.to_s, default: default, resolver: resolver)
       )
-    end
-
-    class << self
-      def sync_attribute(record, attributes, attr_name, spec)
-        retyped = build_retyped_attribute(record, attributes, attr_name, spec)
-        attributes[attr_name] = retyped if retyped
-      end
-
-      def read_frozen_attribute(record, attributes, attr_name, spec)
-        retyped = build_retyped_attribute(record, attributes, attr_name, spec)
-        return yield unless retyped
-
-        value = retyped.value
-        record.send(:assign_parent_to_store_model_relation, value) if assign_parent?(record)
-        value
-      end
-
-      def reset_attribute(attributes, attr_name, default_type)
-        current = attributes[attr_name]
-        return unless current.initialized? && current.type.is_a?(StoreModel::Types::One)
-
-        attributes[attr_name] = current.with_type(default_type)
-      end
-
-      def validate_model_class!(klass)
-        return if klass.is_a?(Class) && klass < StoreModel::Model
-
-        raise StoreModel::Types::ExpandWrapperError, "#{klass.inspect} is an invalid model klass"
-      end
-
-      private
-
-      def build_retyped_attribute(record, attributes, attr_name, spec)
-        current = attributes[attr_name]
-        return unless current.initialized?
-
-        klass = resolve_model_class(record, spec)
-        return if current_model_class(current) == klass
-
-        retype_attribute(record, current, klass, spec)
-      end
-
-      def assign_parent?(record)
-        StoreModel.config.enable_parent_assignment && record.respond_to?(:assign_parent_to_store_model_relation, true)
-      end
-
-      def resolve_model_class(record, spec)
-        resolve_value(record.public_send(spec.discriminator), spec)
-      end
-
-      def resolve_value(value, spec)
-        return spec.default if value.blank? && value != false
-
-        resolved = spec.resolver.call(value)
-        return spec.default if resolved.nil?
-
-        validate_model_class!(resolved)
-        resolved
-      end
-
-      def current_model_class(attribute)
-        attribute.type.model_klass if attribute.type.is_a?(StoreModel::Types::One)
-      end
-
-      def retype_attribute(record, current, klass, spec)
-        target_type = klass&.to_type || record.type_for_attribute(current.name)
-        return current.with_type(target_type) unless current.came_from_user? || current.changed_in_place?
-
-        raw = extract_raw_value(current, klass)
-        orig = retype_original(record, current, klass, spec)
-        ActiveModel::Attribute.from_user(current.name, raw, target_type, orig)
-      end
-
-      def raw_value_for(attribute)
-        return attribute.value if attribute.changed_in_place? || (attribute.came_from_user? && attribute.has_been_read?)
-
-        attribute.value_before_type_cast
-      end
-
-      def extract_raw_value(attribute, klass)
-        raw = raw_value_for(attribute)
-        return serialize_model(raw) if raw.is_a?(StoreModel::Model) && !(klass && raw.instance_of?(klass))
-
-        raw
-      end
-
-      def retype_original(record, current, klass, spec)
-        orig = current.send(:original_attribute)
-        return current if orig.nil? && !current.came_from_user?
-        return unless orig
-        return orig if orig.type.is_a?(StoreModel::Types::One)
-
-        orig_klass = resolve_original_model_class(record, klass, spec)
-        return orig unless orig_klass
-
-        orig.with_type(orig_klass.to_type)
-      end
-
-      def resolve_original_model_class(record, klass, spec)
-        disc = spec.discriminator
-        return klass if record.new_record? || !record.has_attribute?(disc) || !record.attribute_changed?(disc)
-
-        resolve_value(record.attribute_was(disc), spec)
-      end
-
-      def serialize_model(model)
-        model.as_json(
-          serialize_unknown_attributes: model.serialize_unknown_attributes?,
-          serialize_enums_using_as_json: model.serialize_enums_using_as_json?
-        )
-      end
     end
   end
 end

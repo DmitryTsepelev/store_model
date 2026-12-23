@@ -26,5 +26,12 @@ module StoreModel
   module Types
     class CastError < StandardError; end
     class ExpandWrapperError < StandardError; end
+
+    def self.serialization_options(model)
+      {
+        serialize_unknown_attributes: model.serialize_unknown_attributes?,
+        serialize_enums_using_as_json: model.serialize_enums_using_as_json?
+      }
+    end
   end
 end
