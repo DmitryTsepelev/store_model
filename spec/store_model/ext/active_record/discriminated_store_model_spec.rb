@@ -935,73 +935,75 @@ RSpec.describe StoreModel::DiscriminatedStoreModel do
       )
 
       encrypted_class = build_custom_product_class do
-        store_model :configuration, discriminator: :name do |name|
+        store_model :union_test, discriminator: :name do |name|
           { "apple" => AppleMetadata, "spotify" => SpotifyMetadata }[name]
         end
 
-        encrypts :configuration
+        encrypts :union_test
       end
 
-      product = encrypted_class.create!(name: "apple", configuration: { claim_token: "secret" })
+      product = encrypted_class.create!(name: "apple", union_test: { claim_token: "secret" })
       raw_before = ActiveRecord::Base.connection.select_value(
-        "SELECT configuration FROM products WHERE id = #{product.id}"
+        "SELECT union_test FROM products WHERE id = #{product.id}"
       )
       expect(raw_before).not_to include("secret")
       expect(ActiveSupport::JSON.decode(raw_before)).to have_key("p")
 
       reloaded = encrypted_class.find(product.id)
-      expect(reloaded.configuration).to be_a(AppleMetadata)
-      expect(reloaded.configuration.claim_token).to eq("secret")
-      expect(reloaded.configuration.unknown_attributes).to eq({})
+      expect(reloaded.union_test).to be_a(AppleMetadata)
+      expect(reloaded.union_test.claim_token).to eq("secret")
+      expect(reloaded.union_test.unknown_attributes).to eq({})
 
-      reloaded.configuration.claim_token = "updated_secret"
+      reloaded.union_test.claim_token = "updated_secret"
       reloaded.save!
 
       raw_after = ActiveRecord::Base.connection.select_value(
-        "SELECT configuration FROM products WHERE id = #{product.id}"
+        "SELECT union_test FROM products WHERE id = #{product.id}"
       )
       expect(raw_after).not_to include("updated_secret")
       expect(ActiveSupport::JSON.decode(raw_after)).to have_key("p")
-      expect(encrypted_class.find(product.id).configuration.claim_token).to eq("updated_secret")
+      expect(encrypted_class.find(product.id).union_test.claim_token).to eq("updated_secret")
 
       switched = encrypted_class.find(product.id)
       switched.name = "spotify"
-      expect(switched.configuration).to be_a(SpotifyMetadata)
-      expect(switched.configuration.unknown_attributes).to eq("claim_token" => "updated_secret")
+      expect(switched.union_test).to be_a(SpotifyMetadata)
+      expect(switched.union_test.unknown_attributes).to eq("claim_token" => "updated_secret")
 
       direct = encrypted_class.find(product.id)
-      expect(direct.configuration).to be_a(AppleMetadata)
-      direct.update_columns(name: "spotify", configuration: SpotifyMetadata.new(import_id: "enc_i1"))
+      expect(direct.union_test).to be_a(AppleMetadata)
+      direct.update_columns(name: "spotify", union_test: SpotifyMetadata.new(import_id: "enc_i1"))
       raw_direct = ActiveRecord::Base.connection.select_value(
-        "SELECT configuration FROM products WHERE id = #{product.id}"
+        "SELECT union_test FROM products WHERE id = #{product.id}"
       )
       expect(raw_direct).not_to include("enc_i1")
       expect(ActiveSupport::JSON.decode(raw_direct)).to have_key("p")
-      expect(encrypted_class.find(product.id).configuration).to eq(SpotifyMetadata.new(import_id: "enc_i1"))
+      expect(encrypted_class.find(product.id).union_test).to eq(SpotifyMetadata.new(import_id: "enc_i1"))
 
       subclass = Class.new(encrypted_class) do
-        store_model :configuration, discriminator: :name do |name|
+        store_model :union_test, discriminator: :name do |name|
           { "apple" => SpotifyMetadata }[name]
         end
       end
-      expect(subclass.type_for_attribute(:configuration)).to be_a(ActiveRecord::Encryption::EncryptedAttributeType)
+      expect(subclass.type_for_attribute(:union_test)).to be_a(ActiveRecord::Encryption::EncryptedAttributeType)
     end
 
-    it "preserves ActiveRecord normalizes wrappers" do
-      normalized_class = build_custom_product_class do
-        store_model :configuration, discriminator: :name do |name|
-          { "apple" => AppleMetadata }[name]
+    if ActiveRecord::Base.respond_to?(:normalizes)
+      it "preserves ActiveRecord normalizes wrappers" do
+        normalized_class = build_custom_product_class do
+          store_model :configuration, discriminator: :name do |name|
+            { "apple" => AppleMetadata }[name]
+          end
+
+          normalizes :configuration, with: lambda { |model|
+            model.claim_token = model.claim_token&.strip if model.is_a?(AppleMetadata)
+            model
+          }
         end
 
-        normalizes :configuration, with: lambda { |model|
-          model.claim_token = model.claim_token&.strip if model.is_a?(AppleMetadata)
-          model
-        }
+        product = normalized_class.create!(name: "apple", configuration: { claim_token: "  trimmed  " })
+        expect(product.configuration.claim_token).to eq("trimmed")
+        expect(normalized_class.find(product.id).configuration.claim_token).to eq("trimmed")
       end
-
-      product = normalized_class.create!(name: "apple", configuration: { claim_token: "  trimmed  " })
-      expect(product.configuration.claim_token).to eq("trimmed")
-      expect(normalized_class.find(product.id).configuration.claim_token).to eq("trimmed")
     end
 
     it "raises a clear error when wrapped in an unsupported decorator such as store_attribute TypedStore" do
