@@ -1037,4 +1037,19 @@ RSpec.describe ActiveModel::Validations::StoreModelValidator do
       end
     end
   end
+
+  context "when a plain json attribute holds a Hash" do
+    let(:custom_product_class) do
+      build_custom_product_class do
+        attribute :configuration, :json
+        validates :configuration, store_model: true
+      end
+    end
+
+    let(:attributes) { { configuration: { "raw" => true } } }
+
+    it "raises NoMethodError instead of silently passing validation" do
+      expect { custom_product_class.new(attributes).valid? }.to raise_error(NoMethodError)
+    end
+  end
 end

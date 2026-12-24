@@ -180,9 +180,10 @@ end
 3. [Array of stored models](./docs/array_of_stored_models.md)
 4. [Hash of stored models](./docs/hash_of_stored_models.md)
 5. [One of](./docs/one_of.md)
-6. [Alternatives](./docs/alternatives.md)
-7. [Defining custom types](./docs/defining_custom_types.md)
-8. [Disabling Parent Tracking](./docs/enable_parent_assignment.md)
+6. [Discriminating by another column](./docs/discriminated_by_column.md)
+7. [Alternatives](./docs/alternatives.md)
+8. [Defining custom types](./docs/defining_custom_types.md)
+9. [Disabling Parent Tracking](./docs/enable_parent_assignment.md)
 
 ## Credits
 

@@ -6,6 +6,8 @@
 
 ## master
 
+- Add `store_model` ActiveRecord macro for resolving a StoreModel class from a sibling column ([@JacobNWolf])
+
 ## 4.7.0 (2026-12-04)
 
 - [PR #255](https://github.com/DmitryTsepelev/store_model/pull/255) Skip parent assignment for models declaring a parent attribute ([@HoneyryderChuck])

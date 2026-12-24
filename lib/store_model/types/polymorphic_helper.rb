@@ -8,6 +8,6 @@ module PolymorphicHelper
   end
 
   def implements_model?(klass)
-    klass&.ancestors&.include?(StoreModel::Model)
+    klass.is_a?(Class) && !!(klass < StoreModel::Model)
   end
 end
