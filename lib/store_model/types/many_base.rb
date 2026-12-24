@@ -13,12 +13,22 @@ module StoreModel
       # @return StoreModel::Model
       def cast_value(value)
         case value
-        when String then decode_and_initialize(value)
+        when String then decode_and_initialize(value) { value.empty? ? [] : raise_invalid_json_error(value) }
         when Array then ensure_model_class(value)
         when nil then value
         else
           raise_cast_error(value)
         end
+      end
+
+      # Converts a value from database input to the appropriate ruby type.
+      # A stored string that is not valid JSON is read as an empty array.
+      #
+      # @param value [Object] value to deserialize
+      #
+      # @return [Object] deserialized value
+      def deserialize(value)
+        value.is_a?(String) ? decode_and_initialize(value) { [] } : super
       end
 
       # Casts a value from the ruby type to a type that the database knows how
@@ -47,7 +57,7 @@ module StoreModel
       #
       # @return [Boolean]
       def changed_in_place?(raw_old_value, new_value)
-        cast_value(raw_old_value) != new_value
+        deserialize(raw_old_value) != new_value
       end
 
       protected
@@ -64,7 +74,7 @@ module StoreModel
 
       # rubocop:disable Style/RescueModifier
       def decode_and_initialize(array_value)
-        decoded = ActiveSupport::JSON.decode(array_value) rescue []
+        decoded = ActiveSupport::JSON.decode(array_value) rescue yield
         decoded.map do |attributes|
           next nil if attributes.nil?
 
@@ -72,6 +82,10 @@ module StoreModel
         end
       end
       # rubocop:enable Style/RescueModifier
+
+      def raise_invalid_json_error(value)
+        raise StoreModel::Types::CastError, "failed casting #{value.inspect}, it is not valid JSON"
+      end
     end
   end
 end
