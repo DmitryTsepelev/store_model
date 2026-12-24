@@ -6,7 +6,7 @@
 
 ## master
 
-- Add `store_model` ActiveRecord macro for resolving a StoreModel class from a sibling column ([@JacobNWolf])
+- [PR #258](https://github.com/DmitryTsepelev/store_model/pull/258) Add `store_model` ActiveRecord macro for resolving a StoreModel class from a sibling column ([@JacobNWolf])
 
 ## 4.7.0 (2026-12-04)
 
