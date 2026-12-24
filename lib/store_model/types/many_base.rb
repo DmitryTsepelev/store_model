@@ -82,10 +82,6 @@ module StoreModel
         end
       end
       # rubocop:enable Style/RescueModifier
-
-      def raise_invalid_json_error(value)
-        raise StoreModel::Types::CastError, "failed casting #{value.inspect}, it is not valid JSON"
-      end
     end
   end
 end

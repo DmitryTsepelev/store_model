@@ -42,6 +42,16 @@ RSpec.describe StoreModel::Types::ManyPolymorphic do
     end
   end
 
+  describe "#deserialize" do
+    it "returns an empty array when the stored value is not valid JSON" do
+      expect(type.deserialize("not json")).to eq([])
+    end
+
+    it "does not mark the attribute as changed" do
+      expect(type.changed_in_place?("not json", [])).to be_falsey
+    end
+  end
+
   describe "#cast_value" do
     subject { type.cast_value(value) }
 
