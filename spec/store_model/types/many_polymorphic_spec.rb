@@ -42,6 +42,21 @@ RSpec.describe StoreModel::Types::ManyPolymorphic do
     end
   end
 
+  describe "#deserialize" do
+    it "returns an empty array when the stored value is not valid JSON" do
+      expect(type.deserialize("not json")).to eq([])
+    end
+
+    it "does not mark the attribute as changed" do
+      expect(type.changed_in_place?("not json", [])).to be_falsey
+    end
+
+    it "keeps null elements without calling the block" do
+      type = described_class.new(proc { |json| raise "called with #{json.inspect}" })
+      expect(type.deserialize("[null]")).to eq([nil])
+    end
+  end
+
   describe "#cast_value" do
     subject { type.cast_value(value) }
 
@@ -129,6 +144,29 @@ RSpec.describe StoreModel::Types::ManyPolymorphic do
           expect(subject.second).to be_a(email_notification)
         end
       end
+    end
+
+    context "when String is not valid JSON" do
+      let(:value) { "not json" }
+
+      it "raises exception" do
+        expect { subject }.to raise_error(
+          StoreModel::Types::CastError,
+          "failed casting \"not json\", it is not valid JSON"
+        )
+      end
+    end
+
+    context "when String is empty" do
+      let(:value) { "" }
+
+      it { is_expected.to eq([]) }
+    end
+
+    context "when String has only whitespace" do
+      let(:value) { " \n" }
+
+      it { is_expected.to eq([]) }
     end
 
     context "when instance of illegal class is passed" do

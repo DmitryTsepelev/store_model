@@ -28,6 +28,24 @@ RSpec.describe StoreModel::Types::OnePolymorphic do
     end
   end
 
+  describe "#deserialize" do
+    it "deserializes the attributes of the model" do
+      stored_value = type.serialize(Configuration.new(encrypted_serial: "serial"))
+      expect(type.deserialize(stored_value)).to have_attributes(encrypted_serial: "serial")
+    end
+
+    it "returns nil without calling the block when there is no valid JSON value" do
+      type = described_class.new(proc { |json| raise "called with #{json.inspect}" })
+      expect(type.deserialize("not json")).to be_nil
+      expect(type.deserialize("null")).to be_nil
+    end
+
+    it "returns nil for an empty value of a union" do
+      union_type = described_class.new(proc { Configuration }, union: true)
+      expect(union_type.deserialize("{}")).to be_nil
+    end
+  end
+
   describe "#cast_value" do
     subject { type.cast_value(value) }
 

@@ -21,6 +21,21 @@ module StoreModel
         end
       end
 
+      # Converts a value from database input to the appropriate ruby type.
+      # A stored string that is not valid JSON is read as an empty hash,
+      # also when it belongs to an attribute nested in one of the models.
+      #
+      # @param value [Object] value to deserialize
+      #
+      # @return [Object] deserialized value
+      def deserialize(value)
+        case value
+        when String then deserialize_models(decode_json(value) { {} })
+        when ::Hash then deserialize_models(value)
+        else super
+        end
+      end
+
       # Casts a value from the ruby type to a type that the database knows how
       # to understand.
       #
@@ -47,7 +62,7 @@ module StoreModel
       #
       # @return [Boolean]
       def changed_in_place?(raw_old_value, new_value)
-        cast_value(raw_old_value) != new_value
+        deserialize(raw_old_value) != new_value
       end
 
       protected
@@ -60,11 +75,16 @@ module StoreModel
         raise NotImplementedError
       end
 
+      def deserialize_model_type_value(_value)
+        raise NotImplementedError
+      end
+
       private
 
-      # rubocop:disable Style/RescueModifier
       def decode_and_initialize(hash_value)
-        decoded = ActiveSupport::JSON.decode(hash_value) rescue {}
+        return {} if hash_value.blank?
+
+        decoded = decode_json(hash_value) { raise_invalid_json_error(hash_value) }
         return {} unless decoded.is_a?(::Hash)
 
         decoded.transform_values do |attributes|
@@ -73,7 +93,16 @@ module StoreModel
           cast_model_type_value(attributes)
         end
       end
-      # rubocop:enable Style/RescueModifier
+
+      def deserialize_models(hash)
+        return {} unless hash.is_a?(::Hash)
+
+        hash.transform_values do |attributes|
+          next nil if attributes.nil?
+
+          deserialize_model_type_value(attributes)
+        end
+      end
     end
   end
 end

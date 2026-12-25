@@ -42,6 +42,21 @@ RSpec.describe StoreModel::Types::Many do
     end
   end
 
+  describe "#deserialize" do
+    it "returns an empty array when the stored value is not valid JSON" do
+      expect(type.deserialize("not json")).to eq([])
+    end
+
+    it "does not mark the attribute as changed" do
+      expect(type.changed_in_place?("not json", [])).to be_falsey
+    end
+
+    it "deserializes the attributes of each model" do
+      stored_value = type.serialize([Configuration.new(encrypted_serial: "serial")])
+      expect(type.deserialize(stored_value).first).to have_attributes(encrypted_serial: "serial")
+    end
+  end
+
   describe "#cast_value" do
     subject { type.cast_value(value) }
 
@@ -74,6 +89,29 @@ RSpec.describe StoreModel::Types::Many do
       let(:value) { nil }
 
       it { is_expected.to be_nil }
+    end
+
+    context "when String is not valid JSON" do
+      let(:value) { "not json" }
+
+      it "raises exception" do
+        expect { subject }.to raise_error(
+          StoreModel::Types::CastError,
+          "failed casting \"not json\", it is not valid JSON"
+        )
+      end
+    end
+
+    context "when String is empty" do
+      let(:value) { "" }
+
+      it { is_expected.to eq([]) }
+    end
+
+    context "when String has only whitespace" do
+      let(:value) { " \n" }
+
+      it { is_expected.to eq([]) }
     end
 
     context "when instance of illegal class is passed" do

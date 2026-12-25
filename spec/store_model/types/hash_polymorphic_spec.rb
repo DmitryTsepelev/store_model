@@ -62,6 +62,21 @@ RSpec.describe StoreModel::Types::HashPolymorphic do
     it { is_expected.to eq(:polymorphic_hash) }
   end
 
+  describe "#deserialize" do
+    it "returns an empty hash when the stored value is not valid JSON" do
+      expect(type.deserialize("not json")).to eq({})
+    end
+
+    it "does not mark the attribute as changed" do
+      expect(type.changed_in_place?("not json", {})).to be_falsey
+    end
+
+    it "keeps null values without calling the block" do
+      type = described_class.new(proc { |json| raise "called with #{json.inspect}" })
+      expect(type.deserialize('{"first":null}')).to eq("first" => nil)
+    end
+  end
+
   describe "#cast_value" do
     subject { type.cast_value(value) }
 
@@ -127,6 +142,29 @@ RSpec.describe StoreModel::Types::HashPolymorphic do
 
     context "when empty hash is passed" do
       let(:value) { {} }
+
+      it { is_expected.to eq({}) }
+    end
+
+    context "when String is not valid JSON" do
+      let(:value) { "not json" }
+
+      it "raises CastError" do
+        expect { subject }.to raise_error(
+          StoreModel::Types::CastError,
+          "failed casting \"not json\", it is not valid JSON"
+        )
+      end
+    end
+
+    context "when String is empty" do
+      let(:value) { "" }
+
+      it { is_expected.to eq({}) }
+    end
+
+    context "when String has only whitespace" do
+      let(:value) { " \n" }
 
       it { is_expected.to eq({}) }
     end
