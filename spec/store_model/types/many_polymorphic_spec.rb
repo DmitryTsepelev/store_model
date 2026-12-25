@@ -50,6 +50,11 @@ RSpec.describe StoreModel::Types::ManyPolymorphic do
     it "does not mark the attribute as changed" do
       expect(type.changed_in_place?("not json", [])).to be_falsey
     end
+
+    it "keeps null elements without calling the block" do
+      type = described_class.new(proc { |json| raise "called with #{json.inspect}" })
+      expect(type.deserialize("[null]")).to eq([nil])
+    end
   end
 
   describe "#cast_value" do
@@ -154,6 +159,12 @@ RSpec.describe StoreModel::Types::ManyPolymorphic do
 
     context "when String is empty" do
       let(:value) { "" }
+
+      it { is_expected.to eq([]) }
+    end
+
+    context "when String has only whitespace" do
+      let(:value) { " \n" }
 
       it { is_expected.to eq([]) }
     end

@@ -36,6 +36,10 @@ module StoreModel
         model_klass_type.cast_value(value)
       end
 
+      def deserialize_model_type_value(value)
+        model_klass_type.deserialize(value)
+      end
+
       def model_klass_type
         @model_klass_type ||= @model_klass.to_type
       end

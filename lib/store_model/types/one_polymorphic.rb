@@ -46,6 +46,19 @@ module StoreModel
         end
       end
 
+      # Converts a value from database input to the appropriate ruby type.
+      #
+      # @param value [Object] value to deserialize
+      #
+      # @return [Object] deserialized value
+      def deserialize(value)
+        case value
+        when String then deserialize_model(decode_json(value) { nil })
+        when ::Hash then deserialize_model(value)
+        else super
+        end
+      end
+
       # Casts a value from the ruby type to a type that the database knows how
       # to understand.
       #
@@ -96,6 +109,13 @@ module StoreModel
         extract_model_klass(decoded).to_type.cast_value(decoded)
       end
       # rubocop:enable Style/RescueModifier
+
+      def deserialize_model(value)
+        return nil if value.nil?
+        return nil if @union && value.respond_to?(:empty?) && value.empty?
+
+        extract_model_klass(value).to_type.deserialize(value)
+      end
     end
   end
 end

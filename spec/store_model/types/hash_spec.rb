@@ -47,8 +47,17 @@ RSpec.describe StoreModel::Types::Hash do
       expect(type.deserialize("not json")).to eq({})
     end
 
+    it "returns an empty hash when the stored JSON is not a hash" do
+      expect(type.deserialize("[]")).to eq({})
+    end
+
     it "does not mark the attribute as changed" do
       expect(type.changed_in_place?("not json", {})).to be_falsey
+    end
+
+    it "deserializes the attributes of each model" do
+      stored_value = type.serialize({ "first" => Configuration.new(encrypted_serial: "serial") })
+      expect(type.deserialize(stored_value)["first"]).to have_attributes(encrypted_serial: "serial")
     end
   end
 
@@ -147,6 +156,12 @@ RSpec.describe StoreModel::Types::Hash do
 
     context "when String is empty" do
       let(:value) { "" }
+
+      it { is_expected.to eq({}) }
+    end
+
+    context "when String has only whitespace" do
+      let(:value) { " \n" }
 
       it { is_expected.to eq({}) }
     end
