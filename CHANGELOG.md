@@ -6,6 +6,7 @@
 
 ## master
 
+- [PR #260](https://github.com/DmitryTsepelev/store_model/pull/260) Read integer attributes that hold true or an array ([@DmitryTsepelev])
 - [PR #259](https://github.com/DmitryTsepelev/store_model/pull/259) Raise CastError when an array or hash attribute gets a string that is not JSON ([@vikashagarwal])
 - [PR #258](https://github.com/DmitryTsepelev/store_model/pull/258) Add `store_model` ActiveRecord macro for resolving a StoreModel class from a sibling column ([@JacobNWolf])
 
