@@ -73,9 +73,8 @@ module StoreModel
           model_instance(deserialize_by_types(payload)) unless payload.nil?
         when ::Hash
           model_instance(deserialize_by_types(value))
-        when nil
-          nil
-        else raise_cast_error(value)
+        else
+          super
         end
       end
       # rubocop:enable Style/RescueModifier

@@ -40,11 +40,19 @@ module StoreModel
       end
 
       def cast_model_type_value(value)
+        model_type_for(value).cast_value(value)
+      end
+
+      def deserialize_model_type_value(value)
+        model_type_for(value).deserialize(value)
+      end
+
+      def model_type_for(value)
         model_klass = @model_wrapper.call(value)
 
         raise_extract_wrapper_error(model_klass) unless implements_model?(model_klass)
 
-        model_klass.to_type.cast_value(value)
+        model_klass.to_type
       end
 
       def raise_cast_error(value)
