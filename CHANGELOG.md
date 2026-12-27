@@ -6,6 +6,7 @@
 
 ## master
 
+- [PR #259](https://github.com/DmitryTsepelev/store_model/pull/259) Raise CastError when an array or hash attribute gets a string that is not JSON ([@vikashagarwal])
 - [PR #258](https://github.com/DmitryTsepelev/store_model/pull/258) Add `store_model` ActiveRecord macro for resolving a StoreModel class from a sibling column ([@JacobNWolf])
 
 ## 4.7.0 (2026-12-04)
@@ -328,3 +329,4 @@
 [@ClayShentrup]: https://github.com/ClayShentrup
 [@imacomber]: https://github.com/imacomber
 [@JacobNWolf]: https://github.com/JacobNWolf
+[@vikashagarwal]: https://github.com/vikashagarwal
