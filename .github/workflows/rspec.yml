@@ -21,7 +21,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        ruby: ["jruby-9.4", 3.2, 3.3, 3.4, 4.0]
+        ruby: ["jruby-9.4", 3.2, 3.3, 3.4, "4.0", "4.1"]
 
         gemfile: [
           "gemfiles/jruby.gemfile",
@@ -63,8 +63,12 @@ jobs:
             gemfile: gemfiles/jruby.gemfile
           - ruby: "4.0"
             gemfile: gemfiles/jruby.gemfile
+          - ruby: "4.1"
+            gemfile: gemfiles/jruby.gemfile
 
         include:
+          - ruby: "4.1"
+            bundler: default
           - ruby: ruby-head
             gemfile: gemfiles/railsmaster.gemfile
             allow_failures: true
