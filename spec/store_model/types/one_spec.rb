@@ -712,6 +712,14 @@ RSpec.describe StoreModel::Types::One do
       it("is equal to an empty model") { is_expected.to eq(Configuration.new) }
     end
 
+    ["42", "false", '"text"', "[]", "[1]", 42, false, [], [1]].each do |stored_value|
+      describe "when the value is not a hash but #{stored_value.inspect}" do
+        subject { type.deserialize(stored_value) }
+
+        it("is equal to an empty model") { is_expected.to eq(Configuration.new) }
+      end
+    end
+
     describe "when an attribute type inherits from the integer type and defines its own deserialize" do
       let(:offset_integer) do
         Class.new(ActiveModel::Type::Integer) do

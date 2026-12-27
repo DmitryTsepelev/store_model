@@ -122,6 +122,76 @@ RSpec.describe "Records with broken nested values in the database" do
     include_examples "a record that can be read and saved"
   end
 
+  context "when values of another JSON type are stored" do
+    let(:one_of) do
+      klass = model_class
+      StoreModel.one_of { |json| json[:v] == 2 ? Bicycle : klass }
+    end
+
+    def store_and_reload(value)
+      id = product_class.create!.id
+      product_class.where(id: id).update_all(["configuration = ?", value.to_json])
+      product_class.find(id)
+    end
+
+    shared_examples "a column that reads them as" do |description, *stored_values|
+      stored_values.each do |value|
+        it "#{description} when #{value.to_json} is stored, and keeps the stored value" do
+          record = store_and_reload(value)
+          stored_value = record.configuration_before_type_cast
+          expect(record.configuration).to eq(empty_value)
+
+          record.update!(name: "renamed")
+          expect(product_class.find(record.id).configuration_before_type_cast).to eq(stored_value)
+        end
+      end
+    end
+
+    %i[model_class one_of].each do |models|
+      context "when the column holds one model of #{models}" do
+        let(:type) { public_send(models).to_type }
+        let(:empty_value) { model_class.new }
+
+        it_behaves_like "a column that reads them as", "an empty model", 42, true, "text", [], [{ "title" => "a" }]
+      end
+
+      context "when the column holds an array of #{models}" do
+        let(:type) { public_send(models).to_array_type }
+
+        it_behaves_like "a column that reads them as", "an empty array", 42, true, "text", { "title" => "a" } do
+          let(:empty_value) { [] }
+        end
+
+        it_behaves_like "a column that reads them as", "an empty model", [42], [true], ["text"], [[1]] do
+          let(:empty_value) { [model_class.new] }
+        end
+      end
+
+      context "when the column holds a hash of #{models}" do
+        let(:type) { public_send(models).to_hash_type }
+
+        it_behaves_like "a column that reads them as", "an empty hash", 42, true, "text", [{ "title" => "a" }] do
+          let(:empty_value) { {} }
+        end
+
+        it_behaves_like "a column that reads them as", "an empty model",
+                        { "first" => 42 }, { "first" => true }, { "first" => "text" }, { "first" => [1] } do
+          let(:empty_value) { { "first" => model_class.new } }
+        end
+      end
+    end
+
+    context "when they belong to nested attributes" do
+      let(:type) { outer_class.to_type }
+      let(:empty_value) { outer_class.new(list: [], map: {}, polymorphic: model_class.new) }
+
+      it_behaves_like "a column that reads them as", "empty values",
+                      { "list" => 42, "map" => 42, "polymorphic" => 42 },
+                      { "list" => true, "map" => true, "polymorphic" => true },
+                      { "list" => { "title" => "a" }, "map" => [1], "polymorphic" => [1] }
+    end
+  end
+
   context "when an integer attribute holds true or an array" do
     let(:counter_class) do
       Class.new do

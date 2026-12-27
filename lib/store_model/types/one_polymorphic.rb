@@ -52,11 +52,12 @@ module StoreModel
       #
       # @return [Object] deserialized value
       def deserialize(value)
-        case value
-        when String then deserialize_model(decode_json(value) { nil })
-        when ::Hash then deserialize_model(value)
-        else super
-        end
+        value = decode_json(value) { nil } if value.is_a?(String)
+        attributes = decode_attributes(value)
+        return super(attributes) unless attributes.is_a?(::Hash)
+        return nil if @union && attributes.empty?
+
+        extract_model_klass(attributes).to_type.deserialize(attributes)
       end
 
       # Casts a value from the ruby type to a type that the database knows how
@@ -105,13 +106,6 @@ module StoreModel
         extract_model_klass(decoded).to_type.cast_value(decoded)
       end
       # rubocop:enable Style/RescueModifier
-
-      def deserialize_model(value)
-        return nil if value.nil?
-        return nil if @union && value.respond_to?(:empty?) && value.empty?
-
-        extract_model_klass(value).to_type.deserialize(value)
-      end
     end
   end
 end

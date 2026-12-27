@@ -47,12 +47,18 @@ RSpec.describe StoreModel::Types::Hash do
       expect(type.deserialize("not json")).to eq({})
     end
 
-    it "returns an empty hash when the stored JSON is not a hash" do
-      expect(type.deserialize("[]")).to eq({})
+    it "returns an empty hash when the stored value is not a hash" do
+      ["42", "false", '"text"', "null", "[]", '[{"color":"red"}]', 42, false, [], [1]].each do |value|
+        expect(type.deserialize(value)).to eq({})
+      end
     end
 
     it "does not mark the attribute as changed" do
       expect(type.changed_in_place?("not json", {})).to be_falsey
+    end
+
+    it "reads values that are not hashes as empty models" do
+      expect(type.deserialize('{"a":42,"b":false,"c":"text","d":[1]}').values).to eq(Array.new(4) { Configuration.new })
     end
 
     it "deserializes the attributes of each model" do
@@ -152,6 +158,25 @@ RSpec.describe StoreModel::Types::Hash do
           "failed casting \"not json\", it is not valid JSON"
         )
       end
+    end
+
+    ["42", "false", '"text"', "[]", '[{"color":"red"}]'].each do |json|
+      context "when String is the JSON #{json}" do
+        let(:value) { json }
+
+        it "raises exception" do
+          expect { subject }.to raise_error(
+            StoreModel::Types::CastError,
+            "failed casting #{json.inspect}, it is not a JSON object"
+          )
+        end
+      end
+    end
+
+    context "when String is the JSON null" do
+      let(:value) { "null" }
+
+      it { is_expected.to eq({}) }
     end
 
     context "when String is empty" do

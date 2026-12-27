@@ -22,7 +22,7 @@ module StoreModel
       end
 
       # Converts a value from database input to the appropriate ruby type.
-      # A stored string that is not valid JSON is read as an empty hash,
+      # A stored value that is not a JSON object is read as an empty hash,
       # also when it belongs to an attribute nested in one of the models.
       #
       # @param value [Object] value to deserialize
@@ -31,7 +31,7 @@ module StoreModel
       def deserialize(value)
         case value
         when String then deserialize_models(decode_json(value) { {} })
-        when ::Hash then deserialize_models(value)
+        when ::Hash, Array, Numeric, true, false then deserialize_models(value)
         else super
         end
       end
@@ -85,7 +85,9 @@ module StoreModel
         return {} if hash_value.blank?
 
         decoded = decode_json(hash_value) { raise_invalid_json_error(hash_value) }
-        return {} unless decoded.is_a?(::Hash)
+        return {} if decoded.nil?
+
+        raise_invalid_json_error(hash_value, "a JSON object") unless decoded.is_a?(::Hash)
 
         decoded.transform_values do |attributes|
           next nil if attributes.nil?
