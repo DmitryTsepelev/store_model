@@ -64,20 +64,12 @@ module StoreModel
       # @param value [String] value to deserialize
       #
       # @return [Object] deserialized value
-
-      # rubocop:disable Style/RescueModifier
       def deserialize(value)
-        case value
-        when String
-          payload = ActiveSupport::JSON.decode(value) rescue {}
-          model_instance(deserialize_by_types(payload)) unless payload.nil?
-        when ::Hash
-          model_instance(deserialize_by_types(value))
-        else
-          super
-        end
+        attributes = decode_attributes(value)
+        return super(attributes) unless attributes.is_a?(::Hash)
+
+        model_instance(deserialize_by_types(attributes))
       end
-      # rubocop:enable Style/RescueModifier
 
       private
 

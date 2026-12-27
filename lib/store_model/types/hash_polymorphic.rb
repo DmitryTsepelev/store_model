@@ -44,7 +44,8 @@ module StoreModel
       end
 
       def deserialize_model_type_value(value)
-        model_type_for(value).deserialize(value)
+        attributes = decode_attributes(value)
+        model_type_for(attributes).deserialize(attributes) unless attributes.nil?
       end
 
       def model_type_for(value)

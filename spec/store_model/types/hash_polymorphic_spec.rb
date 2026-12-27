@@ -67,13 +67,24 @@ RSpec.describe StoreModel::Types::HashPolymorphic do
       expect(type.deserialize("not json")).to eq({})
     end
 
+    it "returns an empty hash when the stored value is not a hash" do
+      ["42", "false", '"text"', "null", "[]", '[{"color":"red"}]', 42, false, [], [1]].each do |value|
+        expect(type.deserialize(value)).to eq({})
+      end
+    end
+
     it "does not mark the attribute as changed" do
       expect(type.changed_in_place?("not json", {})).to be_falsey
     end
 
+    it "calls the block with an empty hash for values that are not hashes" do
+      type = described_class.new(proc { |json| Configuration if json == {} })
+      expect(type.deserialize('{"a":42,"b":false,"c":"text","d":[1]}').values).to eq(Array.new(4) { Configuration.new })
+    end
+
     it "keeps null values without calling the block" do
       type = described_class.new(proc { |json| raise "called with #{json.inspect}" })
-      expect(type.deserialize('{"first":null}')).to eq("first" => nil)
+      expect(type.deserialize('{"first":null,"second":"null"}')).to eq("first" => nil, "second" => nil)
     end
   end
 
@@ -155,6 +166,25 @@ RSpec.describe StoreModel::Types::HashPolymorphic do
           "failed casting \"not json\", it is not valid JSON"
         )
       end
+    end
+
+    ["42", "false", '"text"', "[]", '[{"color":"red"}]'].each do |json|
+      context "when String is the JSON #{json}" do
+        let(:value) { json }
+
+        it "raises CastError" do
+          expect { subject }.to raise_error(
+            StoreModel::Types::CastError,
+            "failed casting #{json.inspect}, it is not a JSON object"
+          )
+        end
+      end
+    end
+
+    context "when String is the JSON null" do
+      let(:value) { "null" }
+
+      it { is_expected.to eq({}) }
     end
 
     context "when String is empty" do

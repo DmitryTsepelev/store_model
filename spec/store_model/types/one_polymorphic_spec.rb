@@ -40,6 +40,13 @@ RSpec.describe StoreModel::Types::OnePolymorphic do
       expect(type.deserialize("null")).to be_nil
     end
 
+    it "calls the block with an empty hash when the value is not a hash" do
+      type = described_class.new(proc { |json| Configuration if json == {} })
+      ["42", "false", '"text"', "[]", "[1]", 42, false, [], [1]].each do |value|
+        expect(type.deserialize(value)).to eq(Configuration.new)
+      end
+    end
+
     it "returns nil for an empty value of a union" do
       union_type = described_class.new(proc { Configuration }, union: true)
       expect(union_type.deserialize("{}")).to be_nil
