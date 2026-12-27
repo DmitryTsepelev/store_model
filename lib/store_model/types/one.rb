@@ -93,8 +93,18 @@ module StoreModel
 
       def deserialize_by_types(hash)
         @model_klass.attribute_types.each.with_object(hash.dup) do |(key, type), value|
-          value[key] = type.deserialize(hash[key]) if hash.key?(key)
+          value[key] = deserialize_attribute(type, hash[key]) if hash.key?(key)
         end
+      end
+
+      def deserialize_attribute(type, value)
+        return type.cast(value) if deserializes_with_to_i?(type)
+
+        type.deserialize(value)
+      end
+
+      def deserializes_with_to_i?(type)
+        type.method(:deserialize).owner == ActiveModel::Type::Integer
       end
     end
   end

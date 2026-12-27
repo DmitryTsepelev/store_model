@@ -711,5 +711,29 @@ RSpec.describe StoreModel::Types::One do
 
       it("is equal to an empty model") { is_expected.to eq(Configuration.new) }
     end
+
+    describe "when an attribute type inherits from the integer type and defines its own deserialize" do
+      let(:offset_integer) do
+        Class.new(ActiveModel::Type::Integer) do
+          def deserialize(value)
+            super - 1000
+          end
+        end
+      end
+
+      let(:model_class) do
+        attribute_type = offset_integer.new
+
+        Class.new do
+          include StoreModel::Model
+
+          attribute :code, attribute_type
+        end
+      end
+
+      subject { described_class.new(model_class).deserialize('{"code":1042}') }
+
+      it("uses that deserialize") { expect(subject.code).to eq(42) }
+    end
   end
 end
