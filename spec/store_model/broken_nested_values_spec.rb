@@ -121,4 +121,41 @@ RSpec.describe "Records with broken nested values in the database" do
 
     include_examples "a record that can be read and saved"
   end
+
+  context "when an integer attribute holds true or an array" do
+    let(:counter_class) do
+      Class.new do
+        include StoreModel::Model
+
+        attribute :count, :integer
+      end
+    end
+
+    context "when the column holds one model" do
+      let(:type) { counter_class.to_type }
+      let(:stored_value) { { "count" => true } }
+
+      it "reads true as 1" do
+        expect(product.configuration.count).to eq(1)
+      end
+    end
+
+    context "when the column holds an array" do
+      let(:type) { counter_class.to_array_type }
+      let(:stored_value) { [{ "count" => true }, { "count" => [1] }] }
+
+      it "reads true as 1 and the array as nil" do
+        expect(product.configuration.map(&:count)).to eq([1, nil])
+      end
+    end
+
+    context "when the column holds a hash" do
+      let(:type) { counter_class.to_hash_type }
+      let(:stored_value) { { "first" => { "count" => true }, "second" => { "count" => [1] } } }
+
+      it "reads true as 1 and the array as nil" do
+        expect(product.configuration.transform_values(&:count)).to eq("first" => 1, "second" => nil)
+      end
+    end
+  end
 end
